@@ -133,8 +133,6 @@ const ICON_PLAY =
 // Config
 // ---------------------------------------------------------------------------
 
-const isIOS = /iP(ad|hone|od)/.test(navigator.userAgent) ||
-  (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const DEFAULT_CONFIG = {
   laneCount: 4,
   scrollSpeed: 500,
@@ -163,7 +161,7 @@ const DEFAULT_CONFIG = {
   maxPixelRatio: 1,
   // Midy の sample キャッシュ粒度。none → worklet → segment → chunk → audio。
   // 高いほど複雑な MIDI で効率が良いが、iOS の OfflineAudioContext 不具合で落ちやすくなる。
-  cacheMode: isIOS ? "none" : "chunk",
+  cacheMode: "chunk",
 };
 
 // midy.cacheMode の段階（スライダー 0–4 と対応）
