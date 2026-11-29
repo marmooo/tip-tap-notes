@@ -42,7 +42,7 @@ if (!globalThis.crossOriginIsolated) {
 // Select midy WASM build via wasm-feature-detect
 // Priority: threaded-simd > threads > simd > plain wasm
 // ---------------------------------------------------------------------------
-const MIDY_BASE = "https://cdn.jsdelivr.net/gh/marmooo/midy@0.7.5/dist";
+const MIDY_BASE = "https://cdn.jsdelivr.net/gh/marmooo/midy@0.7.6/dist";
 const MIDY_BUILDS = {
   "threaded-simd": `${MIDY_BASE}/midy.wasm-threaded-simd.js`,
   "threads": `${MIDY_BASE}/midy.wasm-threads.js`,
@@ -474,44 +474,32 @@ function resizeCanvases() {
 // currentGameTime: モードによって時間の基準が異なる
 // ---------------------------------------------------------------------------
 
-// midy.currentTime() は resume 直後に startTime が確定するまで不安定になることがあり、
-// これが原因で resume 後しばらく判定（PERFECT/MISS等）がおかしくなる不具合があった。
-// → resume直後は「resume時点のゲーム内時刻 + 経過した壁時計時間」で近似した値を使い、
-//   実測値（midy.currentTime()）がその近似値に実際に収束するまで待ってから切り替える。
-//   固定時間待つだけだと、内部の startTime 確定が重い曲/遅い端末などでその時間を
-//   超えた場合に「まだ不安定な実測値」へ早く切り替わってしまい、ノーツが一瞬
-//   ジャンプ/消えたように見えることがあったため、実測値どうしを比較して収束を
-//   確認する方式にしてある（安全弁として最大待ち時間も設けておく）。
+// 一時停止中に保持するゲーム内時刻（MIDI / 音声共通）
 let _pausedAt = 0;
-let _resumeBaseGameTime = 0;
-let _resumeBasePerf = 0;
-let _resumeStabilizeMinUntil = 0; // performance.now() 基準：最低でもここまでは近似値を使う
-let _resumeStabilizeMaxUntil = 0; // performance.now() 基準：ここを過ぎたら実測値が
-// 収束していなくても強制的に切り替える（安全弁）
-const RESUME_STABILIZE_MIN_MS = 50;
-const RESUME_STABILIZE_MAX_MS = 500;
-const RESUME_STABILIZE_TOLERANCE_SEC = 0.05; // 実測値と近似値の許容差（50ms）
+
+/**
+ * MIDI のゲーム時刻（ノート startTime/endTime と同じ軸）。
+ *
+ * midy 新 API の currentTime() は「元テンポでの再生位置」。
+ * extractNotesFromMidy() は内部秒でノートを切るため、進行は internalTime() から
+ * startDelay を引いて合わせる。リードイン中は -START_DELAY → 0。
+ *
+ * preroll / resume 直後のクロック破綻は midy 側の playbackClockArmed で防いでいるので、
+ * かつての壁時計による resume 安定化は不要。
+ */
+function midiInternalPlayhead() {
+  if (typeof midy.internalTime === "function") {
+    return midy.internalTime() - START_DELAY;
+  }
+  return midy.currentTime() - START_DELAY;
+}
 
 function currentGameTime() {
   if (mode === "midi") {
-    const now = performance.now();
-    const approx = _resumeBaseGameTime + (now - _resumeBasePerf) / 1000;
     if (isPaused) return _pausedAt;
-    if (now < _resumeStabilizeMinUntil) {
-      return approx;
-    }
-    // UI 再生中だが midy がまだ pause のときだけ壁時計（startDelay 中は isPaused=false かつ midy 再生中）
-    if (midy.isPaused && _resumeBasePerf > 0) {
-      return approx;
-    }
-    const real = midy.currentTime() - START_DELAY;
-    if (
-      now < _resumeStabilizeMaxUntil &&
-      Math.abs(real - approx) > RESUME_STABILIZE_TOLERANCE_SEC
-    ) {
-      return approx;
-    }
-    return real;
+    // UI だけ先に再開し、midy.resume() 完了前は止めた位置のまま
+    if (midy.isPaused) return _pausedAt;
+    return midiInternalPlayhead();
   }
   if (_audioLeadIn) {
     if (isPaused) return _pausedAt;
@@ -2160,11 +2148,6 @@ function resumeFromPause() {
   // 同期で AudioContext を起こす（iOS はジェスチャ内 resume が必須）
   kickAudioContextSync();
 
-  _resumeBaseGameTime = _pausedAt;
-  _resumeBasePerf = performance.now();
-  _resumeStabilizeMinUntil = _resumeBasePerf + RESUME_STABILIZE_MIN_MS;
-  _resumeStabilizeMaxUntil = _resumeBasePerf + RESUME_STABILIZE_MAX_MS;
-
   updatePauseUi(false);
   startRaf();
 
@@ -2174,14 +2157,7 @@ function resumeFromPause() {
         const result = midy.resume();
         if (result && typeof result.then === "function") {
           result.then(
-            () => {
-              _resumeBaseGameTime = currentGameTime();
-              _resumeBasePerf = performance.now();
-              _resumeStabilizeMinUntil = _resumeBasePerf +
-                RESUME_STABILIZE_MIN_MS;
-              _resumeStabilizeMaxUntil = _resumeBasePerf +
-                RESUME_STABILIZE_MAX_MS;
-            },
+            () => {},
             (err) => console.error("midy.resume failed:", err),
           );
         }
@@ -3077,10 +3053,6 @@ midy.addEventListener("resumed", () => {
   // resume なので scoreDisplay の文字はリセットしない（現在のスコアを保持したまま出す）
   scoreDisplay?.classList.remove("hidden");
   if (gamePhase === "playing") {
-    _resumeBaseGameTime = _pausedAt;
-    _resumeBasePerf = performance.now();
-    _resumeStabilizeMinUntil = _resumeBasePerf + RESUME_STABILIZE_MIN_MS;
-    _resumeStabilizeMaxUntil = _resumeBasePerf + RESUME_STABILIZE_MAX_MS;
     startRaf();
     return;
   }
@@ -3114,7 +3086,7 @@ midy.addEventListener("seeked", () => {
   lastResult = { ...lastResult, score: 0, combo: 0 };
   worker.postMessage({
     type: "tick",
-    currentTime: midy.resumeTime - START_DELAY,
+    currentTime: midiInternalPlayhead(),
   });
 });
 
