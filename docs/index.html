@@ -4,6 +4,7 @@ Tip Tap Notes</a><div class="d-flex gap-1 ms-auto align-items-center"><select ti
 <button title=configuration id=btnSettings class="fs-4 btn p-0">⚙</button>
 <button title="toggle dark-mode" id=toggleDarkMode class="fs-4 btn p-0">🌓</button></div></div></nav><div class="container-fluid px-2"><audio id=player preload=auto hidden></audio><div id=canvasWrap><img id=backgroundImage class=backgroundLayer hidden>
 <video id=backgroundVideo class=backgroundLayer hidden loop muted autoplay playsinline></video>
+<canvas id=laneCanvas class=gameLayer></canvas>
 <canvas id=noteCanvas class=gameLayer></canvas>
 <canvas id=particleCanvas class=gameLayer></canvas>
 <canvas id=uiCanvas class=gameLayer></canvas><div id=hudStack><button id=btnPause type=button title="Space to pause/resume" class="btn btn-sm btn-secondary rounded-circle hidden
@@ -55,7 +56,7 @@ higher values look sharper on high-DPI displays. Default 2.</div></div><div clas
 </label><label class=lane-input-wrap><span class="small text-muted">7</span>
 <input maxlength=1 class="form-control form-control-sm bg-dark text-light border-secondary text-center font-monospace fw-bold lane-key-input">
 </label><label class=lane-input-wrap><span class="small text-muted">8</span>
-<input maxlength=1 class="form-control form-control-sm bg-dark text-light border-secondary text-center font-monospace fw-bold lane-key-input"></label></div></div><div class=mb-3><label class=form-label>Lane colors</label><div id=laneColorPickers class=lane-color-grid><label class=lane-input-wrap><span class="small text-muted">1</span>
+<input maxlength=1 class="form-control form-control-sm bg-dark text-light border-secondary text-center font-monospace fw-bold lane-key-input"></label></div></div><div class=mb-3><label class=form-label>Note colors</label><div class="small text-muted mb-1">Colors for notes, particles, and pressed-button effects.</div><div id=noteColorPickers class=lane-color-grid><label class=lane-input-wrap><span class="small text-muted">1</span>
 <input type=color class="form-control form-control-color">
 </label><label class=lane-input-wrap><span class="small text-muted">2</span>
 <input type=color class="form-control form-control-color">
@@ -70,8 +71,10 @@ higher values look sharper on high-DPI displays. Default 2.</div></div><div clas
 </label><label class=lane-input-wrap><span class="small text-muted">7</span>
 <input type=color class="form-control form-control-color">
 </label><label class=lane-input-wrap><span class="small text-muted">8</span>
-<input type=color class="form-control form-control-color"></label></div></div><div class=mb-3><label class="form-label d-flex justify-content-between">Lane opacity <span id=laneOpacityVal>0.35</span>
-</label><input type=range class=form-range id=laneOpacity min=0 max=1 step=0.05 value=0.35></div><div class=mb-3><label class="form-label d-flex justify-content-between align-items-center mb-0">Button text color (accent)
+<input type=color class="form-control form-control-color"></label></div></div><div class=mb-3><label class="form-label d-flex justify-content-between align-items-center mb-0">Lane color
+<input type=color id=laneBgColor class="form-control form-control-color" style=width:2.5em;height:1.8em;padding:2px value=#000000></label><div class="small text-muted mt-1">Background of the lanes themselves (independent of note colors).</div></div><div class=mb-3><label class="form-label d-flex justify-content-between align-items-center mb-0">Lane stripe color
+<input type=color id=laneStripeColor class="form-control form-control-color" style=width:2.5em;height:1.8em;padding:2px value=#1a1a1a></label></div><div class=mb-3><label class="form-label d-flex justify-content-between">Lane opacity <span id=laneOpacityVal>0.50</span>
+</label><input type=range class=form-range id=laneOpacity min=0 max=1 step=0.05 value=0.50></div><div class=mb-3><label class="form-label d-flex justify-content-between align-items-center mb-0">Button text color (accent)
 <span class="d-flex align-items-center gap-1"><input type=color id=accentColor class="form-control form-control-color" style=width:2.5em;height:1.8em;padding:2px>
 <button type=button id=btnResetAccentColor class="btn btn-sm btn-outline-secondary py-0 px-2">Auto</button></span></label><div class="small text-muted mt-1">Color for all canvas text: lane keys, combo, judgment, score, etc.</div></div><div class=mb-3><label class="form-label d-flex justify-content-between align-items-center mb-0">Judgment line color
 <span class="d-flex align-items-center gap-1"><input type=color id=judgeLineColor class="form-control form-control-color" style=width:2.5em;height:1.8em;padding:2px>

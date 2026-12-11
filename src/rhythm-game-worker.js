@@ -13,6 +13,7 @@ self.onmessage = (e) => {
     case "init": {
       game = new RhythmGame(
         {
+          lane: msg.laneCanvas ?? null,
           note: msg.noteCanvas,
           particle: msg.particleCanvas,
           ui: msg.uiCanvas,

@@ -547,6 +547,7 @@
       <div id="canvasWrap">
         <img id="backgroundImage" class="backgroundLayer" hidden>
         <video id="backgroundVideo" class="backgroundLayer" hidden loop muted autoplay playsinline></video>
+        <canvas id="laneCanvas"     class="gameLayer"></canvas>
         <canvas id="noteCanvas"     class="gameLayer"></canvas>
         <canvas id="particleCanvas" class="gameLayer"></canvas>
         <canvas id="uiCanvas"       class="gameLayer"></canvas>
@@ -872,8 +873,9 @@
                 </div>
 
                 <div class="mb-3">
-                  <label class="form-label">轨道颜色</label>
-                  <div id="laneColorPickers" class="lane-color-grid">
+                  <label class="form-label">音符颜色</label>
+                  <div class="small text-muted mb-1">用于音符、粒子和按键特效的颜色。</div>
+                  <div id="noteColorPickers" class="lane-color-grid">
                     <label class="lane-input-wrap">
                       <span class="small text-muted">1</span>
                       <input type="color" class="form-control form-control-color">
@@ -910,10 +912,27 @@
                 </div>
 
                 <div class="mb-3">
-                  <label class="form-label d-flex justify-content-between">
-                    轨道透明度 <span id="laneOpacityVal">0.35</span>
+                  <label class="form-label d-flex justify-content-between align-items-center mb-0">
+                    轨道颜色
+                    <input type="color" id="laneBgColor" class="form-control form-control-color"
+                                                           style="width:2.5em;height:1.8em;padding:2px;" value="#000000">
                   </label>
-                  <input type="range" class="form-range" id="laneOpacity" min="0" max="1" step="0.05" value="0.35">
+                  <div class="small text-muted mt-1">轨道本身的背景色（与音符颜色独立）。</div>
+                </div>
+
+                <div class="mb-3">
+                  <label class="form-label d-flex justify-content-between align-items-center mb-0">
+                    轨道条纹颜色
+                    <input type="color" id="laneStripeColor" class="form-control form-control-color"
+                                                           style="width:2.5em;height:1.8em;padding:2px;" value="#1a1a1a">
+                  </label>
+                </div>
+
+                <div class="mb-3">
+                  <label class="form-label d-flex justify-content-between">
+                    轨道透明度 <span id="laneOpacityVal">0.50</span>
+                  </label>
+                  <input type="range" class="form-range" id="laneOpacity" min="0" max="1" step="0.05" value="0.50">
                 </div>
 
                 <div class="mb-3">

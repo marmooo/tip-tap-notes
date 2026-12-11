@@ -1003,6 +1003,8 @@ export class RhythmGame {
   #pCtx;
   #uiCanvas;
   #uiCtx;
+  #laneCanvas = null; // 静的レーン背景・セパレータ用（未指定時は null）
+  #laneCtx = null;
   #opts;
   #notes = [];
   #noteIndex = 0;
@@ -1035,18 +1037,23 @@ export class RhythmGame {
   #cachedBtnFont = "";
   #cachedComboFont = "";
   #uiDirty = true; // UIレイヤーの再描画フラグ
+  #laneDirty = true; // レーン背景・セパレータ（静的）の再描画フラグ
 
   constructor(canvas, options = {}) {
     if (canvas && typeof canvas === "object" && "note" in canvas) {
       this.#canvas = canvas.note;
       this.#pCanvas = canvas.particle;
       this.#uiCanvas = canvas.ui;
+      // 静的レーン用。未指定時は null → 従来どおり note キャンバスに描く（後方互換）
+      this.#laneCanvas = canvas.lane ?? null;
     } else {
       this.#canvas = this.#pCanvas = this.#uiCanvas = canvas;
+      this.#laneCanvas = null;
     }
     this.#ctx = this.#canvas.getContext("2d");
     this.#pCtx = this.#pCanvas.getContext("2d");
     this.#uiCtx = this.#uiCanvas.getContext("2d");
+    this.#laneCtx = this.#laneCanvas ? this.#laneCanvas.getContext("2d") : null;
 
     const laneCount = options.laneCount ?? 4;
     // dpr: canvas バッファは CSS サイズ × dpr。論理px（dpr=1基準）の定数は
@@ -1056,15 +1063,21 @@ export class RhythmGame {
       laneCount,
       dpr,
       glow: options.glow ?? false,
-      // レーン（判定ボタン部分）の背景・境界線の不透明度スケール（1.0=デフォルトの強さ）。
+      // レーン背景の不透明度（通常の opacity 基準: 0=透明, 1=不透明）。
       // ノート自体は常に不透明固定なので、これはレーン側だけの見え方を調整する
       // 独立した設定。
-      laneOpacity: options.laneOpacity ?? 1.0,
+      laneOpacity: options.laneOpacity ?? 0.5,
       // scrollSpeed / noteHeight は論理px（dpr=1基準）。描画・落下計算で dpr を掛ける。
       scrollSpeed: options.scrollSpeed ?? 500,
       noteHeight: options.noteHeight ?? 36,
       buttonZoneHeight: options.buttonZoneHeight ?? 80,
-      laneColors: options.laneColors ?? DEFAULT_LANE_COLORS.slice(0, laneCount),
+      // ノーツ・押下エフェクト用（旧 laneColors。後方互換あり）
+      noteColors: options.noteColors ??
+        options.laneColors ??
+        DEFAULT_LANE_COLORS.slice(0, laneCount),
+      // レーン本体の背景色・ストライプ色（ノーツ色とは独立）
+      laneBgColor: options.laneBgColor ?? "#000000",
+      laneStripeColor: options.laneStripeColor ?? "#1a1a1a",
       keys: options.keys ?? ["d", "f", "j", "k"],
       // レーン区切り線・判定ライン・キーラベル・HUD文字などの土台色。
       // CSS の currentColor 相当。呼び出し側（メインスレッド）でテーマの文字色
@@ -1198,6 +1211,10 @@ export class RhythmGame {
       this.#uiCanvas.width = w;
       this.#uiCanvas.height = h;
     }
+    if (this.#laneCanvas && this.#laneCanvas !== this.#canvas) {
+      this.#laneCanvas.width = w;
+      this.#laneCanvas.height = h;
+    }
     if (extra.topInset !== undefined) {
       this.#opts.topInset = extra.topInset;
     }
@@ -1224,8 +1241,20 @@ export class RhythmGame {
       this.#opts.dpr = Number(patch.dpr);
       dirty = true;
     }
-    if (patch.laneColors !== undefined) {
-      this.#opts.laneColors = patch.laneColors;
+    if (patch.noteColors !== undefined) {
+      this.#opts.noteColors = patch.noteColors;
+      dirty = true;
+    } else if (patch.laneColors !== undefined) {
+      // 後方互換
+      this.#opts.noteColors = patch.laneColors;
+      dirty = true;
+    }
+    if (patch.laneBgColor !== undefined) {
+      this.#opts.laneBgColor = patch.laneBgColor;
+      dirty = true;
+    }
+    if (patch.laneStripeColor !== undefined) {
+      this.#opts.laneStripeColor = patch.laneStripeColor;
       dirty = true;
     }
     if (patch.keys !== undefined) {
@@ -1357,6 +1386,7 @@ export class RhythmGame {
   #invalidateCache() {
     this.#cachedW = 0; // force recalculation
     this.#uiDirty = true;
+    this.#laneDirty = true;
     // レーン幅が変わったら絵文字キャッシュも無効化する（pick-pack と同じ）
     clearEmojiCache();
   }
@@ -1488,7 +1518,7 @@ export class RhythmGame {
     const laneW = this.#canvas.width / this.#opts.laneCount;
     const x = lane * laneW + laneW / 2;
     const y = this.#canvas.height - this.#opts.buttonZoneHeight;
-    const color = this.#opts.laneColors[lane % this.#opts.laneColors.length];
+    const color = this.#opts.noteColors[lane % this.#opts.noteColors.length];
     const d = this.#opts.dpr || 1;
 
     // 判定の良さでエフェクトの規模を変える（PERFECTが一番派手）
@@ -1677,17 +1707,43 @@ export class RhythmGame {
         Math.min(44 * d, W * 0.09).toFixed(0)
       }px sans-serif`;
       this.#uiDirty = true;
+      this.#laneDirty = true;
     }
 
     const hitY = this.#cachedHitY;
     const laneW = this.#cachedLaneW;
     const btnBot = hitY + o.buttonZoneHeight;
 
+    // 静的レーンレイヤー（設定変更・リサイズ時のみ）
+    // laneCanvas がある場合はここに背景・セパレータ・判定ラインを描き、毎フレームは触らない。
+    // 未指定時は後方互換でノートキャンバス側に毎フレーム描く。
+    if (this.#laneCtx) {
+      if (
+        this.#laneDirty || W !== this.#laneCanvas.width ||
+        H !== this.#laneCanvas.height
+      ) {
+        // resize 直後は幅がまだ古い可能性があるので、ここで揃える
+        if (this.#laneCanvas.width !== W || this.#laneCanvas.height !== H) {
+          this.#laneCanvas.width = W;
+          this.#laneCanvas.height = H;
+        }
+        const lCtx = this.#laneCtx;
+        lCtx.clearRect(0, 0, W, H);
+        this.#drawLaneBackgrounds(lCtx, W, H, laneW, hitY, btnBot, o);
+        this.#drawLaneSeparators(lCtx, W, H, laneW, hitY, btnBot, o);
+        this.#laneDirty = false;
+      }
+    }
+
     // ノートレイヤー（毎フレーム）
     // ボタンもここに描くことで、missノートが後から重なり突き抜けて見える
     const ctx = this.#ctx;
     ctx.clearRect(0, 0, W, H);
-    this.#drawLaneSeparators(ctx, W, H, laneW, hitY, btnBot, o);
+    if (!this.#laneCtx) {
+      // 後方互換: laneCanvas 無しなら従来どおりノート側に静的部分も描く
+      this.#drawLaneBackgrounds(ctx, W, H, laneW, hitY, btnBot, o);
+      this.#drawLaneSeparators(ctx, W, H, laneW, hitY, btnBot, o);
+    }
     this.#drawButtons(ctx, laneW, hitY, H, W, btnBot, o);
     this.#drawNotes(ctx, t, laneW, hitY, H, btnBot, o);
 
@@ -1732,6 +1788,41 @@ export class RhythmGame {
     return laneW * (1 - p + p * (y / ref));
   }
 
+  /**
+   * 各レーンの背景を塗る（ノートが落ちてくるフィールド部分）。
+   * ノーツ色とは独立した laneBgColor / laneStripeColor を交互に使い、
+   * laneOpacity で濃さを制御する（通常の opacity 基準）。
+   * t=0 で完全透明、t=1 で完全不透明（背景画像が透けない）。
+   */
+  #drawLaneBackgrounds(ctx, W, _H, laneW, hitY, btnBot, o) {
+    const p = o.perspective ?? 0;
+    const bg = o.laneBgColor || "#000000";
+    const stripe = o.laneStripeColor || "#1a1a1a";
+    const t = Math.max(0, Math.min(1, o.laneOpacity ?? 0.5));
+    // 通常の opacity 基準: 0=完全透明、1=完全不透明（背景画像が透けない）
+    const bgA = t;
+    if (bgA <= 0.001) return;
+
+    for (let l = 0; l < o.laneCount; l++) {
+      // 偶数レーン = 背景色、奇数レーン = ストライプ色
+      const color = (l % 2 === 0) ? bg : stripe;
+      // 上端 y=0 から判定ライン hitY まで（ボタンゾーンは #drawButtons が担当）
+      const topL = this.#perspX(l, laneW, W, 0, hitY, p, btnBot);
+      const topR = this.#perspX(l + 1, laneW, W, 0, hitY, p, btnBot);
+      const botL = this.#perspX(l, laneW, W, hitY, hitY, p, btnBot);
+      const botR = this.#perspX(l + 1, laneW, W, hitY, hitY, p, btnBot);
+
+      ctx.fillStyle = withAlpha(color, bgA);
+      ctx.beginPath();
+      ctx.moveTo(topL, 0);
+      ctx.lineTo(topR, 0);
+      ctx.lineTo(botR, hitY);
+      ctx.lineTo(botL, hitY);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
   #drawLaneSeparators(ctx, W, _H, laneW, hitY, btnBot, o) {
     const p = o.perspective ?? 0;
     const d = o.dpr || 1;
@@ -1739,7 +1830,7 @@ export class RhythmGame {
     const lineColor = o.laneLineColor || o.uiColor;
     // laneOpacity と連動させる。元は 0.10 固定で、レーンの不透明度設定を変えても
     // ほとんど見た目が変わらなかったため、0(透明)〜1(最大)でしっかり差が出る値にする。
-    const t = Math.max(0, Math.min(1, o.laneOpacity ?? 0.35));
+    const t = Math.max(0, Math.min(1, o.laneOpacity ?? 0.5));
 
     // 外枠・内側境界線
     // 下端 = btnBot（画面最下端）で左端0・右端W、上端 y=0 で中央に収束
@@ -1820,7 +1911,7 @@ export class RhythmGame {
     }
 
     const glow = o.glow;
-    const laneColors = o.laneColors;
+    const laneColors = o.noteColors;
     const laneColorLen = laneColors.length;
     const noteHeight = o.noteHeight * d;
     const cW = this.#canvas.width;
@@ -2015,20 +2106,24 @@ export class RhythmGame {
   #drawButtons(ctx, laneW, hitY, _H, W, btnBot, o) {
     const btnH = o.buttonZoneHeight;
     const glow = o.glow;
-    const colors = o.laneColors;
+    const noteColors = o.noteColors;
+    const bg = o.laneBgColor || "#000000";
+    const stripe = o.laneStripeColor || "#1a1a1a";
     const font = this.#cachedBtnFont;
     const p = o.perspective ?? 0;
     const d = o.dpr || 1;
-    // レーンの不透明度は 0(完全に透明)〜1(最大まで濃く)の通常の opacity と同じ考え方。
-    // 元の16進アルファ決め打ち値（0d/44/40/88/22/cc 等）はどれも薄めだったため、
-    // 1.0 のときにしっかり見える強さまで届くよう目標値を引き上げてある。
-    const t = Math.max(0, Math.min(1, o.laneOpacity ?? 0.35));
-    const fillIdleA = t * 0.6;
-    const borderIdleA = t * 0.9;
-    const fillPressedA = t * 0.75;
-    const gradTopA = t * 0.9;
-    const gradBottomA = t * 0.25;
-    const borderPressedA = t;
+    // レーンの不透明度は 0(完全に透明)〜1(完全不透明)の通常の opacity と同じ考え方。
+    // 待機時の塗りはレーン背景色で laneOpacity に連動（レーンと見た目を揃える）。
+    // 押下時のノーツ色塗りは laneOpacity から完全に独立させ、常に「軽い色乗り」にする。
+    const t = Math.max(0, Math.min(1, o.laneOpacity ?? 0.5));
+    // 待機時も通常の opacity 基準（1 で完全不透明）
+    const fillIdleA = t;
+    const borderIdleA = Math.min(1, t);
+    // 押下エフェクトは固定。laneOpacity に依存しない軽い色乗り。
+    const fillPressedA = 0.05;
+    const gradTopA = 0.38;
+    const gradBottomA = 0.14;
+    const borderPressedA = 0.50;
 
     ctx.font = font;
     ctx.textAlign = "center";
@@ -2036,7 +2131,9 @@ export class RhythmGame {
 
     // ボタン下端: 0〜W にフル幅で均等配置（フィールドの逆、外側に広がる）
     for (let l = 0; l < o.laneCount; l++) {
-      const color = colors[l % colors.length];
+      const noteColor = noteColors[l % noteColors.length];
+      // 待機時はレーン背景（ストライプ交互）、押下時はノーツ色
+      const idleColor = (l % 2 === 0) ? bg : stripe;
       const pressed = this.#lanePressed[l];
 
       const topL = this.#perspX(l, laneW, W, hitY, hitY, p, btnBot);
@@ -2055,14 +2152,15 @@ export class RhythmGame {
 
       if (pressed) {
         ctx.save();
-        ctx.shadowColor = color;
-        ctx.shadowBlur = (glow ? 30 : 12) * d;
-        ctx.fillStyle = withAlpha(color, fillPressedA);
+        ctx.shadowColor = noteColor;
+        // 影を強すぎないようにして、薄い fill でも色が濃く見えすぎないようにする
+        ctx.shadowBlur = (glow ? 18 : 8) * d;
+        ctx.fillStyle = withAlpha(noteColor, fillPressedA);
         trapPath();
         ctx.fill();
         const grad = ctx.createLinearGradient(0, hitY, 0, btnBot);
-        grad.addColorStop(0, withAlpha(color, gradTopA));
-        grad.addColorStop(0.4, withAlpha(color, gradBottomA));
+        grad.addColorStop(0, withAlpha(noteColor, gradTopA));
+        grad.addColorStop(0.4, withAlpha(noteColor, gradBottomA));
         grad.addColorStop(1, "transparent");
         ctx.shadowBlur = 0;
         ctx.fillStyle = grad;
@@ -2070,14 +2168,15 @@ export class RhythmGame {
         ctx.fill();
         ctx.restore();
       } else {
-        ctx.fillStyle = withAlpha(color, fillIdleA);
+        ctx.fillStyle = withAlpha(idleColor, fillIdleA);
         trapPath();
         ctx.fill();
       }
 
       // レーン境界線（全境界: 0〜laneCount）
+      // 待機時はストライプ寄り、押下時はノーツ色
       ctx.strokeStyle = withAlpha(
-        color,
+        pressed ? noteColor : idleColor,
         pressed ? borderPressedA : borderIdleA,
       );
       ctx.lineWidth = 1 * d;
@@ -2097,15 +2196,15 @@ export class RhythmGame {
       // キーラベル：台形重心
       const cx = (topL + topR + botL + botR) / 4;
       const cy = hitY + btnH / 2;
-      // 待機中は accentColor（設定可能・未設定なら uiColor）、押下中はレーン色で発光。
-      ctx.shadowColor = color;
+      // 待機中は accentColor（設定可能・未設定なら uiColor）、押下中はノーツ色で発光。
+      ctx.shadowColor = noteColor;
       ctx.shadowBlur = pressed ? (glow ? 16 : 8) * d : 0;
       drawText(
         ctx,
         (o.keys[l] ?? l + 1).toString().toUpperCase(),
         cx,
         cy,
-        pressed ? color : (o.accentColor || o.uiColor),
+        pressed ? noteColor : (o.accentColor || o.uiColor),
       );
       ctx.shadowBlur = 0;
     }
